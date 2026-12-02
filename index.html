@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Study timer</title>
+  <meta name="description" content="A focus timer with study presets, break timer, task list and themes.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23141414'/%3E%3Ctext x='32' y='43' font-family='Georgia,serif' font-size='30' font-weight='600' text-anchor='middle' fill='%23f3f1ec'%3ET%3Ctspan fill='%23e8491d'%3E.%3C/tspan%3EN%3C/text%3E%3C/svg%3E">
+  <style>
+    /* Pinyon Script (SIL OFL), subset to "T.N" */
+    @font-face { font-family: Signature; src: url(fonts/signature.woff2) format("woff2"); font-display: block; }
+    :root {
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      /* theme colours (--a-* = focus, --b-* = break) are set from JS */
+      --bg: var(--a-bg); --ink: var(--a-ink); --muted: var(--a-muted); --line: var(--a-line); --accent: var(--a-accent);
+    }
+    :root.flip { --bg: var(--b-bg); --ink: var(--b-ink); --muted: var(--b-muted); --line: var(--b-line); --accent: var(--b-accent); }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans);
+      transition: background-color .8s ease, color .8s ease; -webkit-font-smoothing: antialiased; }
+    button, input { font: inherit; color: inherit; }
+    .label { font: 12px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    .top { display: flex; align-items: center; gap: 1rem; padding: 1rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--line); }
+    .logo { font: 2.6rem/1 Signature, var(--serif); text-decoration: none; color: var(--ink); position: relative; top: 5px; margin-right: .6rem; }
+    .logo .dot { color: var(--accent); }
+    .top .label { flex: 1; }
+    .btn { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: .5rem 1.1rem; cursor: pointer; transition: border-color .2s, background .2s; }
+    .btn:hover { border-color: var(--ink); }
+    .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); padding: .8rem 2.4rem; font-weight: 600; }
+    .btn.primary:hover { background: var(--accent); border-color: var(--accent); }
+
+    .layout { display: grid; grid-template-columns: 1fr 23rem; min-height: calc(100vh - 75px); }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .tasks { border-left: 0; border-top: 1px solid var(--line); } }
+
+    /* timer */
+    .timer { display: flex; flex-direction: column; align-items: center; padding: 1.75rem clamp(1rem, 4vw, 3rem) 3rem; gap: 1.1rem; }
+    .phase { font: italic 1.3rem var(--serif); margin: 0; }
+    .phase b { font-style: normal; color: var(--accent); font-weight: 400; }
+    .ring { position: relative; width: min(70vw, 290px); aspect-ratio: 1; }
+    .ring svg { width: 100%; height: 100%; rotate: -90deg; }
+    .ring circle { fill: none; stroke-width: 5; }
+    .ring .track { stroke: var(--line); transition: stroke .8s; }
+    .ring .bar { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100; transition: stroke-dashoffset .25s linear, stroke .8s; }
+    .time { position: absolute; inset: 0; display: grid; place-items: center; font: 400 clamp(3.2rem, 14vw, 5.2rem)/1 var(--serif); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+    .controls { display: flex; gap: .75rem; align-items: center; }
+    .sessions { display: flex; gap: .5rem; align-items: center; margin: 0; }
+    .sessions i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+    .pickers { width: 100%; max-width: 40rem; display: grid; gap: 1.25rem; margin-top: 1rem; border: 0; padding: 0; }
+    .pick { display: grid; gap: .6rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+    .pick[disabled] .chips { opacity: .45; }
+    .chips { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+    .chip { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: .35rem .9rem; cursor: pointer; font-size: .9rem; transition: all .2s; }
+    .chip:hover:not(:disabled) { border-color: var(--ink); }
+    .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .chip:disabled { cursor: not-allowed; }
+    .custom { width: 5.5rem; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: transparent; }
+    .info { border-left: 2px solid var(--accent); padding: .2rem 0 .2rem 1rem; }
+    .info h3 { font: 400 1.4rem/1.2 var(--serif); margin: 0 0 .3rem; }
+    .info p { margin: .2rem 0; color: var(--muted); font-size: .95rem; }
+    .info p b { color: var(--ink); font-weight: 600; }
+
+    /* tasks */
+    .tasks { border-left: 1px solid var(--line); padding: 2rem clamp(1rem, 3vw, 2rem); display: flex; flex-direction: column; gap: 1rem; }
+    .tasks h2 { font: 400 1.8rem var(--serif); margin: 0; }
+    .add { display: flex; gap: .5rem; }
+    .add input { flex: 1; min-width: 0; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: transparent; }
+    .add input::placeholder { color: var(--muted); }
+    .list { list-style: none; padding: 0; margin: 0; }
+    .list li { display: flex; align-items: flex-start; gap: .6rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
+    .list label { flex: 1; display: flex; gap: .6rem; cursor: pointer; overflow-wrap: anywhere; }
+    .list input[type=checkbox] { accent-color: var(--accent); width: 1.05rem; height: 1.05rem; margin-top: .2rem; flex: none; }
+    .list small { display: block; color: var(--muted); font: 11px var(--mono); margin-top: .15rem; }
+    .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 1.2rem; line-height: 1; padding: .1rem .3rem; border-radius: 6px; }
+    .del:hover { color: var(--accent); }
+    #todo:empty::before { content: "No tasks yet. Write down what you want to get done this session."; color: var(--muted); font-size: .9rem; }
+    #done li span { text-decoration: line-through; color: var(--muted); }
+    details summary { cursor: pointer; padding: .4rem 0; }
+    details .btn { margin-top: .8rem; font-size: .85rem; }
+
+    /* settings dialog */
+    dialog { border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--ink); padding: 1.75rem; width: min(92vw, 30rem); }
+    dialog::backdrop { background: rgb(0 0 0 / .4); backdrop-filter: blur(3px); }
+    dialog h2 { font: 400 1.8rem var(--serif); margin: 0 0 1.25rem; }
+    .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin: .6rem 0 1.5rem; }
+    .swatch { border: 1px solid var(--line); background: transparent; border-radius: 12px; padding: .7rem .4rem; cursor: pointer; display: grid; justify-items: center; gap: .4rem; font-size: .85rem; }
+    .swatch[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+    .swatch span { width: 38px; height: 38px; border-radius: 50%; border: 1px solid rgb(128 128 128 / .3); position: relative; }
+    .swatch span::after { content: ""; position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); right: -2px; bottom: -2px; }
+    .toggle { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 0; border-top: 1px solid var(--line); cursor: pointer; }
+    .toggle small { display: block; color: var(--muted); }
+    .toggle input { accent-color: var(--accent); width: 1.2rem; height: 1.2rem; flex: none; }
+    dialog form > .btn { margin-top: 1rem; width: 100%; }
+
+    @media (prefers-reduced-motion: reduce) { body, .ring .bar, .ring .track { transition: none; } }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="logo" href="https://jogitim8-afk.github.io/landing-page/" aria-label="T.N, back to portfolio">T<span class="dot">.</span>N</a>
+    <span class="label">Study timer</span>
+    <button class="btn" id="openSettings">Settings</button>
+  </header>
+
+  <main class="layout">
+    <section class="timer" aria-label="Timer">
+      <p class="phase" id="phase"></p>
+      <div class="ring">
+        <svg viewBox="0 0 320 320" aria-hidden="true">
+          <circle class="track" cx="160" cy="160" r="150"/>
+          <circle class="bar" id="bar" cx="160" cy="160" r="150" pathLength="100"/>
+        </svg>
+        <div class="time" id="time" role="timer" aria-live="off"></div>
+      </div>
+      <div class="controls">
+        <button class="btn" id="reset">Reset</button>
+        <button class="btn primary" id="start">Start</button>
+        <button class="btn" id="skip">Skip</button>
+      </div>
+      <p class="sessions label" id="sessions"></p>
+
+      <div class="pickers">
+        <fieldset class="pick" id="focusPick">
+          <legend class="label">Study for</legend>
+          <div class="chips" id="focusChips"></div>
+        </fieldset>
+        <div class="info" id="focusInfo"></div>
+        <fieldset class="pick">
+          <legend class="label">Then break for</legend>
+          <div class="chips" id="breakChips"></div>
+        </fieldset>
+        <div class="info" id="breakInfo"></div>
+      </div>
+    </section>
+
+    <aside class="tasks" aria-label="Tasks">
+      <h2>Tasks</h2>
+      <form class="add" id="taskForm">
+        <input id="taskInput" placeholder="Add a task…" maxlength="140" required aria-label="New task">
+        <button class="btn">Add</button>
+      </form>
+      <ul class="list" id="todo"></ul>
+      <details id="doneWrap">
+        <summary class="label">Completed (<span id="doneCount">0</span>)</summary>
+        <ul class="list" id="done"></ul>
+        <button class="btn" id="clearDone">Clear completed</button>
+      </details>
+    </aside>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <span class="label">Theme</span>
+      <div class="themes" id="themes"></div>
+      <label class="toggle"><span>Switch colours on breaks<small>Flip to the theme's opposite (e.g. white → black) while you rest.</small></span><input type="checkbox" id="optFlip"></label>
+      <label class="toggle"><span>Start break automatically<small>The break timer begins as soon as study time ends.</small></span><input type="checkbox" id="optAuto"></label>
+      <label class="toggle"><span>Sound<small>A short chime when a timer ends.</small></span><input type="checkbox" id="optSound"></label>
+      <button class="btn primary">Done</button>
+    </form>
+  </dialog>
+
+  <script>
+    const $ = s => document.querySelector(s);
+    const load = (k, d) => { try { return JSON.parse(localStorage[k]) ?? d; } catch { return d; } };
+    const save = (k, v) => localStorage[k] = JSON.stringify(v);
+
+    // ---------- data ----------
+    const FOCUS = [
+      { min: 15, name: 'Quick sprint', best: 'flashcards, reviewing notes, or getting started when you keep putting it off.', info: 'Starting is the hardest part. Commit to just 15 minutes; once you are in, it is easy to keep going.', brk: 5 },
+      { min: 25, name: 'Pomodoro', best: 'everyday studying and homework. The classic.', info: 'Invented by Francesco Cirillo in the late 1980s. "Pomodoro" is Italian for tomato, after the tomato-shaped kitchen timer he used as a student.', brk: 5 },
+      { min: 50, name: 'Deep work', best: 'practice problems, past papers, anything that needs you in the zone.', info: 'Long enough to reach flow, short enough to stay sharp. 50 on and 10 off fits neatly into one hour.', brk: 10 },
+      { min: 52, name: 'The 52 / 17', best: 'long, steady study days.', info: 'The time-tracking app DeskTime found its most productive users worked about 52 minutes at a time, then took breaks of about 17 minutes.', brk: 17 },
+      { min: 60, name: 'Power hour', best: 'a lot of work: essays, IA drafts, learning a whole topic.', info: 'Hour blocks are easy to plan. Count your day in hours and you can see exactly how much real work you did.', brk: 10 },
+      { min: 90, name: 'Ultradian', best: 'your hardest, most important work of the day.', info: 'Sleep researcher Nathaniel Kleitman proposed that the brain runs in roughly 90-minute cycles during the day, not just at night. Do one full cycle, then take a real break.', brk: 20 },
+    ];
+    const BREAKS = [
+      { min: 5, info: 'Short reset. Stand up, drink some water, look at something far away to rest your eyes.' },
+      { min: 10, info: 'Enough for a snack or a lap around the house. Try not to start scrolling.' },
+      { min: 15, info: 'The Pomodoro method suggests a longer 15–30 minute break after every four sessions.' },
+      { min: 17, info: 'The other half of the 52 / 17 rhythm.' },
+      { min: 20, info: 'Get outside if you can. Daylight and movement are the fastest way to reset.' },
+      { min: 30, info: 'Long break: a meal, a walk or a power nap. Leave your phone behind so you come back fresh.' },
+    ];
+    // focus colours [bg, ink, muted, line, accent], break colours = the opposite look
+    const THEMES = {
+      paper:    { name: 'Paper',    a: ['#f3f1ec', '#141414', '#6b6862', '#d9d5cc', '#e8491d'], b: ['#141414', '#f3f1ec', '#9a968e', '#2e2d2a', '#ff6a3d'] },
+      midnight: { name: 'Midnight', a: ['#0f1420', '#e9e4d8', '#8a8fa0', '#262c3d', '#e0b25b'], b: ['#efeadf', '#0f1420', '#6a6f7f', '#d6d0c2', '#a87a1f'] },
+      forest:   { name: 'Forest',   a: ['#eef1ea', '#1d2a1f', '#62705f', '#d3dacd', '#3f7d4e'], b: ['#18241b', '#e6ede2', '#8a9a87', '#2b3a2e', '#7cc08d'] },
+      sunset:   { name: 'Sunset',   a: ['#fbeee6', '#3b1f2b', '#8b6470', '#efd5c8', '#d9503a'], b: ['#2a1520', '#fbe6dc', '#b08a95', '#43283a', '#ff8a65'] },
+      ocean:    { name: 'Ocean',    a: ['#eaf2f6', '#0e2a3a', '#5b7584', '#cfdfe7', '#1f7fae'], b: ['#0b2230', '#e3f0f6', '#86a3b3', '#1b3a4c', '#5cc2f2'] },
+      mono:     { name: 'Mono',     a: ['#ffffff', '#000000', '#666666', '#e2e2e2', '#000000'], b: ['#000000', '#ffffff', '#999999', '#262626', '#ffffff'] },
+    };
+
+    const S = Object.assign({ theme: 'paper', flip: true, auto: true, sound: true, focus: 25, fCustom: false, brk: 5, bCustom: false }, load('st-settings', {}));
+    let tasks = load('st-tasks', []);
+
+    // ---------- theme ----------
+    const KEYS = ['bg', 'ink', 'muted', 'line', 'accent'];
+    function applyTheme() {
+      const t = THEMES[S.theme] || THEMES.paper, st = document.documentElement.style;
+      KEYS.forEach((k, i) => { st.setProperty('--a-' + k, t.a[i]); st.setProperty('--b-' + k, t.b[i]); });
+      document.documentElement.classList.toggle('flip', phase === 'break' && S.flip);
+      $('#themes').querySelectorAll('.swatch').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === S.theme));
+    }
+    $('#themes').append(...Object.entries(THEMES).map(([key, t]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'swatch'; b.dataset.t = key;
+      b.innerHTML = `<span style="background:linear-gradient(135deg, ${t.a[0]} 50%, ${t.b[0]} 50%);--dot:${t.a[4]}"></span>${t.name}`;
+      b.onclick = () => { S.theme = key; save('st-settings', S); applyTheme(); };
+      return b;
+    }));
+
+    // ---------- timer ----------
+    let phase = 'focus', running = false, endAt = 0, total = 0, remaining = 0, loop, ac;
+    const fmt = ms => {
+      const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = String(s % 60).padStart(2, '0');
+      return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+    };
+    function setLength() { total = (phase === 'focus' ? S.focus : S.brk) * 60000; remaining = total; draw(); }
+    function start() {
+      if (running) return pause();
+      ac ??= new AudioContext();                         // audio needs a click before it's allowed to play
+      running = true; endAt = Date.now() + remaining;    // track the end time, not ticks: stays exact in background tabs
+      loop = setInterval(tick, 250); draw();
+    }
+    function pause() { running = false; clearInterval(loop); remaining = Math.max(0, endAt - Date.now()); draw(); }
+    function tick() { remaining = endAt - Date.now(); remaining <= 0 ? finish(true) : draw(); }
+    function finish(natural) {
+      clearInterval(loop); running = false;
+      if (natural) chime();
+      if (phase === 'focus') { if (natural) addSession(); phase = 'break'; } else phase = 'focus';
+      applyTheme(); setLength(); renderPickers();
+      if (phase === 'break' && S.auto && natural) start();
+    }
+    function draw() {
+      $('#time').textContent = fmt(Math.max(0, remaining));
+      $('#bar').style.strokeDashoffset = total ? 100 * (1 - remaining / total) : 0;
+      $('#start').textContent = running ? 'Pause' : remaining < total ? 'Resume' : 'Start';
+      $('#phase').innerHTML = phase === 'focus' ? 'Time to <b>focus</b>' : 'Take a <b>break</b>';
+      document.title = running ? `${fmt(remaining)} · ${phase === 'focus' ? 'Focus' : 'Break'}` : 'Study timer';
+      $('#focusPick').disabled = phase === 'focus' && (running || remaining < total);   // lock length once a focus session has started
+    }
+    function chime() {
+      if (!S.sound || !ac) return;
+      [660, 880, 1320].forEach((f, i) => {
+        const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .18;
+        o.frequency.value = f; g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .9);
+        o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 1);
+      });
+    }
+
+    // sessions completed today
+    function addSession() { const d = today(); d.n++; save('st-day', d); drawSessions(); }
+    function today() { const d = load('st-day', {}); return d.date === new Date().toDateString() ? d : { date: new Date().toDateString(), n: 0 }; }
+    function drawSessions() {
+      const n = today().n;
+      $('#sessions').innerHTML = n ? `Sessions today: ${n} ` + '<i></i>'.repeat(Math.min(n, 12)) : 'No sessions yet today';
+    }
+
+    // ---------- length pickers ----------
+    function chipRow(el, list, sel, custom, max, onPick) {
+      const chip = (text, on, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = text; b.setAttribute('aria-pressed', on); b.onclick = fn; return b; };
+      const kids = list.map(o => chip(o.min + ' min', !custom && o.min === sel, () => onPick(o.min, false)));
+      kids.push(chip('Custom', custom, () => onPick(sel, true)));
+      if (custom) {
+        const n = document.createElement('input');
+        n.type = 'number'; n.min = 1; n.max = max; n.value = sel; n.className = 'custom'; n.setAttribute('aria-label', 'Minutes');
+        n.onchange = () => onPick(Math.min(max, Math.max(1, Math.round(+n.value) || 1)), true);
+        kids.push(n);
+      }
+      el.replaceChildren(...kids);
+    }
+    function renderPickers() {
+      chipRow($('#focusChips'), FOCUS, S.focus, S.fCustom, 180, pickFocus);
+      chipRow($('#breakChips'), BREAKS, S.brk, S.bCustom, 60, pickBreak);
+      const f = !S.fCustom && FOCUS.find(o => o.min === S.focus);
+      $('#focusInfo').innerHTML = f
+        ? `<h3>${f.name}</h3><p><b>Best for</b> ${f.best}</p><p>${f.info}</p>`
+        : `<h3>Custom · ${S.focus} min</h3><p>Your own rhythm. Pick anything from 1 to 180 minutes.</p>`;
+      const b = !S.bCustom && BREAKS.find(o => o.min === S.brk);
+      $('#breakInfo').innerHTML = `<p>${b ? b.info : `A ${S.brk}-minute break, your call.`}</p>`;
+    }
+    function pickFocus(min, custom) {
+      S.focus = min; S.fCustom = custom;
+      const preset = !custom && FOCUS.find(o => o.min === min);
+      if (preset) { S.brk = preset.brk; S.bCustom = false; }   // each preset suggests its own break; still changeable
+      save('st-settings', S);
+      if (!running && remaining === total) setLength();
+      renderPickers();
+    }
+    function pickBreak(min, custom) {
+      S.brk = min; S.bCustom = custom; save('st-settings', S);
+      if (phase === 'break' && !running && remaining === total) setLength();
+      renderPickers();
+    }
+
+    // ---------- tasks ----------
+    function renderTasks() {
+      save('st-tasks', tasks);
+      $('#todo').replaceChildren(...tasks.filter(t => !t.done).map(taskItem));
+      const done = tasks.filter(t => t.done).sort((a, b) => b.doneAt - a.doneAt);
+      $('#done').replaceChildren(...done.map(taskItem));
+      $('#doneCount').textContent = done.length;
+      $('#clearDone').hidden = !done.length;
+    }
+    function taskItem(t) {
+      const li = document.createElement('li'), label = document.createElement('label'), cb = document.createElement('input'), span = document.createElement('span'), del = document.createElement('button');
+      cb.type = 'checkbox'; cb.checked = t.done;
+      cb.onchange = () => { t.done = cb.checked; t.doneAt = t.done ? Date.now() : null; renderTasks(); };
+      span.textContent = t.text;   // textContent, never innerHTML, for anything the user typed
+      if (t.done) { const sm = document.createElement('small'); sm.textContent = 'Done ' + new Date(t.doneAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }); span.append(sm); }
+      label.append(cb, span);
+      del.type = 'button'; del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', 'Delete task');
+      del.onclick = () => { tasks = tasks.filter(x => x !== t); renderTasks(); };
+      li.append(label, del);
+      return li;
+    }
+    $('#taskForm').onsubmit = e => {
+      e.preventDefault();
+      const text = $('#taskInput').value.trim();
+      if (text) tasks.push({ id: Date.now(), text, done: false, doneAt: null });
+      $('#taskInput').value = ''; renderTasks();
+    };
+    $('#clearDone').onclick = () => { tasks = tasks.filter(t => !t.done); renderTasks(); };
+
+    // ---------- settings ----------
+    const opts = { optFlip: 'flip', optAuto: 'auto', optSound: 'sound' };
+    for (const [id, key] of Object.entries(opts)) {
+      $('#' + id).checked = S[key];
+      $('#' + id).onchange = e => { S[key] = e.target.checked; save('st-settings', S); applyTheme(); };
+    }
+    $('#openSettings').onclick = () => $('#settings').showModal();
+
+    // ---------- wire up ----------
+    $('#start').onclick = start;
+    $('#reset').onclick = () => { pause(); setLength(); };
+    $('#skip').onclick = () => finish(false);
+    addEventListener('keydown', e => {   // space = start / pause, unless typing or on a button
+      if (e.code === 'Space' && !e.target.closest('input, button, summary, dialog')) { e.preventDefault(); start(); }
+    });
+
+    applyTheme(); setLength(); renderPickers(); renderTasks(); drawSessions();
+  </script>
+</body>
+</html>
